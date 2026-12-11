@@ -152,7 +152,11 @@ func judgeRacct(value string, err error) verdict {
 			observed: value,
 			detail: "rctl rules are accepted but ignored while this is 0; rctl reports \"RACCT/RCTL present, but disabled\". " +
 				"It is a loader tunable, so it takes effect at the next reboot.",
-			remedy: "sysrc -f /boot/loader.conf " + racctOID + "=1",
+			// Not sysrc: it refuses a name with dots ("name contains characters
+			// not allowed in shell"), measured on rohan, 15.1-RELEASE-p6. The
+			// loader reads loader.conf in order, so an appended line wins over
+			// an earlier "0".
+			remedy: `echo '` + racctOID + `="1"' >> /boot/loader.conf`,
 		}
 	default:
 		return verdict{

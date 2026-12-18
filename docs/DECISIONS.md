@@ -3011,3 +3011,37 @@ A refresh suggested `<name>-YYYYMMDD`, so a refresh removed and redone the same 
 - **Removed names are recorded in ZFS,** in `jaildeck:removed-templates` on the templates parent dataset (`<pool>/jails/templates`), oldest first, at most 32. The parent is the one dataset that outlives its templates, and it keeps the rule that a template's state lives in ZFS (JD-011). The state directory was not an option: it holds the front's state file alone (JD-056). The templates beneath inherit the property; every property here is read locally, so none of them claims it.
 - **The template detail carries `removed_names`,** and the refresh form suggests the first of `-YYYYMMDD`, `-YYYYMMDD-2`, `-YYYYMMDD-3`… that no template has and none had.
 - **A removed name can still be chosen,** with a note saying why the backup may stop replicating it.
+
+## JD-064 — Grants for Guests and Tenant Networks
+
+**Status:** Locked — 2026-12-18, #297. Asked for by Otter Cloud, for its VM milestone.
+
+A platform's worker that makes guests for its customers needed a token with the whole API, which reaches every jail, PF and the pools. JD-055 is about not handing that out. Two more grants, one need each, as JD-055 says:
+
+```sh
+jaildeck token add worker --allow read --allow vm:example:role=tenant-vm --allow network:example:role=tenant
+```
+
+| Grant | Reaches |
+|---|---|
+| `vm:<property>=<value>` | `PUT /api/vms/{name}` for a guest that carries the label, and its start, stop, restart and `DELETE` when it already does |
+| `network:<property>=<value>` | `POST /api/networks` for a network that carries the label, and `DELETE /api/networks/{name}` when it already does |
+
+### What it decides
+
+- **A label is set when the thing is made, and the grant says which.** A guest's labels were a `PATCH` after the create, and a network had none. A token that could `PATCH` could widen its own grant, so it can't, and the create carries its labels instead: `properties` on the guest's spec and on the network's request. A limited token's create must carry its grant's label. It isn't added silently, so the request says exactly what is made. Other labels can go beside it; they are the client's own business (JD-011).
+- **A guest is labelled right after `vm create`**, before its NIC, its disk or its start. If that fails, the guest is destroyed, as any other failed step does (JD-038). There is never a guest the grant made and can't reach again.
+- **`PUT` is the only create.** It's idempotent, so the retry after a timeout is safe. `POST /api/vms` stays out of reach. A `PUT` on a guest that is already there must find the label on it, and must still carry it: a `PUT` that drops it is refused, not read as asking to remove it. Nothing a `PUT` does changes an existing guest anyway (JD-041). Differing labels are reported, as every other field is: only those the request names, since one the operator added later belongs to the guest.
+- **A guest's NIC goes only on a network the token's network grants reach.** Otherwise a leaked token could put a guest on the default network, or on another platform's, and reach whatever is there. With no network grant, a guest has no NIC. The default network is in no grant.
+- **A network keeps its labels in its bridge's description**, as it keeps its name and tenant (JD-043), and in the record (JD-059), so a restore puts them back. The host is still where a network is read from (JD-011). The description is `jaildeck:network=<name>;tenant=<tenant>;<property>=<value>...`. A property's name has a colon and "tenant" doesn't, so they can't be read as each other. Names and values are narrowed to what the description keeps as written: no `;`, no `=` in a name, no whitespace. There are at most 8 properties of at most 128 bytes each, well inside `net.ifdescr_maxlen`. A description an earlier Jail Deck wrote reads as having no labels.
+- **"Destroy when unused" needed nothing new.** `DELETE /api/networks/{name}` already refuses a network that any guest's configuration names, any jail's configuration names, or any interface is a member of (JD-043).
+
+### Where it is checked
+
+The grant check runs before the handler and reads only the path (JD-055). For the two creates, what it allows depends on the body. A check that read the body too would be a second reading of the request, which is how a check and a handler come to disagree. So the check leaves a **confinement** in the request's context: the grant's labels, and for a guest, which switches it may use. The service holds the body against that confinement once it has read it, before anything runs. The confinement can only refuse; a request without one is confined by nothing. Start, stop, restart and destroy are checked the way exec is: the guest's labels are read by name, an unreadable label set matches nothing, and a guest that isn't there is the same `404` anyone gets.
+
+### What it doesn't do
+
+- **A leaked token can destroy its own guests and networks.** That comes with a worker that manages them. It can't reach a jail, a guest or a network labelled otherwise, an image, PF, or the default network.
+- **No quota.** A leaked token can make guests until the host is full. The size of each one is the platform's to decide, and a quota is a later decision if one is asked for.
+- **Snapshots of guests** aren't in the grant. A platform that needs them can ask, and they would follow JD-057's pattern.

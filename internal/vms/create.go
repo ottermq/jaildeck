@@ -24,6 +24,20 @@ const (
 	OperationDestroy     = "vm-destroy"
 )
 
+// checkGuestProperties refuses a label the storage domain would refuse, before
+// anything runs: its rules, a name with a colon and no '=' or whitespace,
+// since the same call sets a jail's (JD-044).
+func checkGuestProperties(properties map[string]string) error {
+	for name := range properties {
+		if !strings.Contains(name, ":") || strings.ContainsAny(name, "= \t\n\r") {
+			return common.NewAppError(http.StatusBadRequest, fmt.Sprintf(
+				"%s is not a user property: its name has a colon, as in otter:instance, and no '=' or whitespace",
+				strconv.Quote(name)))
+		}
+	}
+	return nil
+}
+
 // CreateRequest is the body of POST /api/vms (JD-038).
 type CreateRequest struct {
 	Name string `json:"name"`
@@ -56,6 +70,12 @@ type CreateRequest struct {
 	// prompt (#152). SSH still takes keys alone. It is hashed before it
 	// leaves Jail Deck and is never stored, logged or answered.
 	ConsolePassword string `json:"console_password,omitempty"`
+	// Properties label the guest (JD-044, JD-064): ZFS user properties on
+	// its dataset, set right after vm create and before anything else, so
+	// there is no moment a guest is there without them. A PUT does not
+	// change them on a guest that is already there; it says where they
+	// differ.
+	Properties map[string]string `json:"properties,omitempty"`
 	// Start starts the guest once it is made.
 	Start bool `json:"start"`
 }
@@ -146,6 +166,9 @@ func (s *Service) Create(ctx context.Context, req CreateRequest) (Created, error
 	if err != nil {
 		return Created{}, err
 	}
+	if err := confine(ctx, req); err != nil {
+		return Created{}, err
+	}
 	if req.ConsolePassword != "" {
 		if spec.PasswordHash, err = hashConsolePassword(req.ConsolePassword); err != nil {
 			return Created{}, err
@@ -169,6 +192,13 @@ func (s *Service) Create(ctx context.Context, req CreateRequest) (Created, error
 	s.log(ctx, OperationMakePrivate, spec.Name, command, err)
 	if err != nil {
 		return Created{}, s.undo(ctx, spec.Name, "make its directory private", err)
+	}
+	// Its labels next: a limited token's grant matches a guest by them
+	// (JD-064), and one made without them would be one it cannot destroy.
+	if len(req.Properties) > 0 {
+		if err := s.label(ctx, spec.Name, req.Properties); err != nil {
+			return Created{}, s.undo(ctx, spec.Name, "set its properties", err)
+		}
 	}
 	if len(spec.CPUSet) > 0 {
 		command, err = s.system.VMPinCPUs(ctx, spec.Name, spec.CPUSet)
@@ -207,6 +237,45 @@ func (s *Service) Create(ctx context.Context, req CreateRequest) (Created, error
 		created.Network, created.Address = network, spec.Address
 	}
 	return created, nil
+}
+
+// confine holds a create against a limited token's vm grant (JD-064): the
+// guest carries the grant's label, and its NIC, if any, goes on a network the
+// token's network grants reach. Before anything runs.
+func confine(ctx context.Context, req CreateRequest) error {
+	c, ok := common.ConfinementOf(ctx)
+	if !ok {
+		return nil
+	}
+	if err := c.Admit("a guest", req.Properties); err != nil {
+		return err
+	}
+	if req.Switch != "" && c.Switch != nil {
+		return c.Switch(ctx, req.Switch)
+	}
+	return nil
+}
+
+// label sets a new guest's properties on its dataset.
+func (s *Service) label(ctx context.Context, name string, properties map[string]string) error {
+	guest, err := s.guest(ctx, name)
+	if err != nil {
+		return err
+	}
+	stores, err := s.system.VMDatasets(ctx)
+	if err != nil {
+		return err
+	}
+	dataset := guestDataset(stores, *guest)
+	if dataset == "" {
+		return fmt.Errorf("its datastore %s is not on ZFS", guest.Datastore)
+	}
+	set := make(map[string]*string, len(properties))
+	for k, v := range properties {
+		set[k] = &v
+	}
+	_, err = s.properties.SetUserProperties(ctx, dataset, set)
+	return err
 }
 
 // undo destroys a guest whose creation stopped part way, and says which step
@@ -273,6 +342,13 @@ func (s *Service) resolve(ctx context.Context, req CreateRequest, creating bool)
 		if err := checkConsolePassword(req.ConsolePassword); err != nil {
 			return CreateSpec{}, ImageRef{}, err
 		}
+	}
+	if err := checkGuestProperties(req.Properties); err != nil {
+		return CreateSpec{}, ImageRef{}, err
+	}
+	if len(req.Properties) > 0 && creating && s.properties == nil {
+		return CreateSpec{}, ImageRef{}, common.NewAppError(http.StatusNotImplemented,
+			"this Jail Deck is running without the storage access it needs to label a guest")
 	}
 	if req.Network != nil {
 		if req.Switch == "" {

@@ -45,7 +45,7 @@ type Back struct {
 	housekeeping    *housekeeping.Handler
 	eventHandler    *events.Handler
 	jailHandler     *jails.JailHandler
-	jailProperties  auth.JailProperties
+	grantLookups    auth.Lookups
 	consoleHandler  *console.Handler
 	nameHandler     *names.Handler
 	aboutHandler    *about.Handler
@@ -316,7 +316,7 @@ func NewBack(cfg *config.Config, recheck func(*http.Request) error) (*Back, erro
 	eventHandler := events.NewHandler(broker, recheck)
 
 	return &Back{
-		jailProperties:     jailProperties{jails: jailService}.Get,
+		grantLookups:       grantLookups{jails: jailService, vms: vmService, networks: networkService}.auth(),
 		authHandler:        authHandler,
 		housekeeping:       housekeepingHandler,
 		eventHandler:       eventHandler,

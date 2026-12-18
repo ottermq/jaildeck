@@ -20,6 +20,12 @@ v0.7.0, refer to the archived
 [Codeberg tracker](https://codeberg.org/Otter-Labs/jaildeck/issues), and those
 versions' release notes stay there. GitHub numbering started again at #1.
 
+## Unreleased
+
+- **Grants for guests and tenant networks** (#297, JD-064). A limited token can now be given `vm:<property>=<value>` and `network:<property>=<value>`. With the first, it can make a guest that carries that label with `PUT /api/vms/{name}`, and start, stop, restart and destroy one that does. Its NIC can only go on a network one of its network grants reaches. With the second, it can make a network that carries that label and destroy one that does, when the network is unused. A platform's worker can then manage its customers' guests without a token that reaches every jail, PF and the pools.
+- **A guest is labelled as it is made.** Its spec takes `properties`, set right after `vm create`, and a failure destroys the guest again. A `PUT` on a guest that is there reports where the labels it names differ.
+- **Tenant networks carry labels**: `properties` on `POST /api/networks` and on every network read, kept in the bridge's description and put back by `jaildeck networks restore`.
+
 ## v0.41.1 — 2026-11-23
 
 [Release notes](https://github.com/ottermq/jaildeck/releases/tag/v0.41.1)

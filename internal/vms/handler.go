@@ -296,6 +296,17 @@ func (h *Handler) Create(w http.ResponseWriter, r *http.Request) {
 // @Description  not made by Jail Deck from an image, and is refused with `409`: there is
 // @Description  nothing to compare. The body may leave `name` out; one naming another guest is
 // @Description  refused.
+// @Description
+// @Description  `properties` label the guest as it is made, set right after `vm create`; a
+// @Description  failure destroys it again. On a guest that is there, the properties the request
+// @Description  names are compared like any other field, and one the guest has beside them is
+// @Description  not a difference.
+// @Description
+// @Description  **A limited token with a `vm:` grant** (JD-064) may make only a guest whose
+// @Description  `properties` carry the grant's label, put its NIC only on a network one of its
+// @Description  `network:` grants reaches (none without one), and `PUT` a guest that is there
+// @Description  only if the guest carries the label and the request still does. `403` otherwise,
+// @Description  before anything runs.
 // @Tags         vms
 // @Accept       json
 // @Produce      json
@@ -305,6 +316,7 @@ func (h *Handler) Create(w http.ResponseWriter, r *http.Request) {
 // @Success      201   {object}  Ensured  "Created"
 // @Failure      400   {object}  common.ErrorResponse  "A value refused, or a body naming another guest"
 // @Failure      401   {object}  common.ErrorResponse
+// @Failure      403   {object}  common.ErrorResponse  "A limited token's grant does not reach this guest, its label or its switch"
 // @Failure      409   {object}  Ensured               "There and different; `differences` says how. Or not one Jail Deck made"
 // @Failure      500   {object}  common.ErrorResponse  "A step of the create failed; the guest was destroyed again"
 // @Security     BearerAuth

@@ -34,7 +34,9 @@ type Token struct {
 	// and JSON keeps them apart only as [] and null.
 	Scopes []string `json:"scopes"`
 	// Allow, when it has anything in it, limits the token to these grants
-	// instead of the whole plain API (JD-055): "read", "exec:<property>=<value>".
+	// instead of the whole plain API (JD-055): "read", "exec:<property>=<value>",
+	// "snapshot:<pattern>@<property>=<value>", "vm:<property>=<value>",
+	// "network:<property>=<value>".
 	// A restricted token has no scopes.
 	Allow []string `json:"allow,omitempty"`
 }

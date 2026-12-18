@@ -32,14 +32,14 @@ func TestCreatingAndDestroyingKeepTheRecord(t *testing.T) {
 		{Name: "acme", Tenant: "acme", Bridge: "jdn0", Gateway: "10.92.0.1/24"},
 		{Name: "globex", Bridge: "jdn1", Gateway: "10.92.1.1/24"},
 	}
-	if !slices.Equal(rec, want) {
+	if !slices.EqualFunc(rec, want, Recorded.equal) {
 		t.Errorf("record = %+v\nwant     %+v", rec, want)
 	}
 	if _, err := s.DestroyNetwork(ctx, "acme", "acme"); err != nil {
 		t.Fatal(err)
 	}
 	rec, _, _ = s.readRecord(ctx)
-	if !slices.Equal(rec, want[1:]) {
+	if !slices.EqualFunc(rec, want[1:], Recorded.equal) {
 		t.Errorf("record after destroying acme = %+v", rec)
 	}
 }
@@ -102,7 +102,7 @@ func TestCheckRecordAdoptsTheHostsNetworks(t *testing.T) {
 	ctx := context.Background()
 	s.CheckRecord(ctx)
 	rec, found, err := s.readRecord(ctx)
-	if err != nil || !found || !slices.Equal(rec, []Recorded{{Name: "acme", Tenant: "acme", Bridge: "jdn0", Gateway: "10.92.0.1/24"}}) {
+	if err != nil || !found || !slices.EqualFunc(rec, []Recorded{{Name: "acme", Tenant: "acme", Bridge: "jdn0", Gateway: "10.92.0.1/24"}}, Recorded.equal) {
 		t.Errorf("record = %+v, found %v, %v", rec, found, err)
 	}
 

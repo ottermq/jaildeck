@@ -203,13 +203,20 @@ func (h *Handler) Get(w http.ResponseWriter, r *http.Request) {
 // @Description  rules would be one another tenant can reach. Measured on isengard: with
 // @Description  forwarding on and no rules, the host routes one tenant's guests straight into
 // @Description  another's.
+// @Description
+// @Description  `properties` label the network (JD-064): user properties, kept in the bridge's
+// @Description  description after its name and tenant, at most 8, each name with a colon and
+// @Description  each value of letters, digits and `_.:@+/-`, at most 128. They are set when the
+// @Description  network is made. A limited token with a `network:` grant may make only a network
+// @Description  that carries the grant's label: `403` otherwise, before anything runs.
 // @Tags         networks
 // @Accept       json
 // @Produce      json
 // @Param        network  body      CreateNetworkRequest  true  "The network"
 // @Success      201      {object}  Network
-// @Failure      400      {object}  common.ErrorResponse  "Not a network name, or not a tenant label"
+// @Failure      400      {object}  common.ErrorResponse  "Not a network name, not a tenant label, or a property it cannot keep"
 // @Failure      401      {object}  common.ErrorResponse
+// @Failure      403      {object}  common.ErrorResponse  "A limited token's network grant, and no label of it"
 // @Failure      409      {object}  common.ErrorResponse  "The name is a switch already, or the range is full"
 // @Failure      500      {object}  common.ErrorResponse  "A step failed; what it made was taken back"
 // @Security     BearerAuth

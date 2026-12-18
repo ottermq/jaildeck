@@ -182,7 +182,7 @@ func TestReadinessChecks(t *testing.T) {
 		{name: "racct 1", id: CheckRacct, want: CheckPass, wantObserved: "1"},
 		{name: "racct 0", id: CheckRacct, want: CheckFail, wantObserved: "0",
 			modify:     func(s *stubSystem) { s.sysctl[racctOID] = "0" },
-			wantRemedy: "sysrc -f /boot/loader.conf kern.racct.enable=1", wantDetail: "present, but disabled"},
+			wantRemedy: `echo 'kern.racct.enable="1"' >> /boot/loader.conf`, wantDetail: "present, but disabled"},
 		// No RACCT in the kernel: the loader.conf remedy would be wrong here.
 		{name: "racct oid missing", id: CheckRacct, want: CheckUnknown,
 			modify:     func(s *stubSystem) { s.sysctlErr = map[string]error{racctOID: ErrUnknownOID} },

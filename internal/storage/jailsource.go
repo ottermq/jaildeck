@@ -283,6 +283,7 @@ func toJailsMove(moved MoveResult) jails.DatasetMove {
 	return jails.DatasetMove{
 		From: moved.From, To: moved.To,
 		Mountpoint: moved.Mountpoint, Remounted: moved.Remounted,
+		RemountedChildren: moved.RemountedChildren, LeftUnmounted: moved.LeftUnmounted,
 	}
 }
 
@@ -341,6 +342,7 @@ func (s *JailSource) Reclone(ctx context.Context, jailPath, templateSnapshot str
 		OldRoot: result.OldRoot, Children: result.Children, FailedAt: result.FailedAt,
 		Parked:     make([]jails.Parked, 0, len(result.Parked)),
 		Properties: result.Properties, PropertiesKept: result.PropertiesKept,
+		LeftUnmounted: result.LeftUnmounted,
 	}
 	for _, parked := range result.Parked {
 		out.Parked = append(out.Parked, jails.Parked{Was: parked.Was, Now: parked.Now})

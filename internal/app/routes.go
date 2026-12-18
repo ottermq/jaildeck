@@ -41,7 +41,7 @@ func (a *Back) Routes() http.Handler {
 		r.NotFound(apiNotFound)
 		r.Group(func(r chi.Router) {
 			r.Use(a.authHandler.Trusted)
-			r.Use(a.authHandler.Restrict(a.jailProperties))
+			r.Use(a.authHandler.Restrict(a.grantLookups))
 			r.Get("/", a.apiRoot)
 			jails.RegisterJailRoutes(r, a.jailHandler, func(r chi.Router) {
 				r.Get("/console", a.consoleHandler.Jail)
@@ -72,7 +72,7 @@ func (a *Back) Routes() http.Handler {
 	// (JD-033).
 	r.Group(func(r chi.Router) {
 		r.Use(a.authHandler.Trusted)
-		r.Use(a.authHandler.Restrict(a.jailProperties))
+		r.Use(a.authHandler.Restrict(a.grantLookups))
 		metrics.RegisterPrometheusRoute(r, a.metricsHandler)
 	})
 	r.NotFound(apiNotFound)

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -67,7 +68,21 @@ func (s *Service) Ensure(ctx context.Context, name string, req CreateRequest) (E
 	if err != nil {
 		return Ensured{}, err
 	}
-	return s.compare(ctx, *row, req)
+	labelled := []VM{*row}
+	s.labelled(ctx, labelled)
+	// A limited token's PUT on a guest that is there (JD-064): the guest is
+	// one its grant matches, and the request still carries the label, so a
+	// PUT never reads as asking for a guest without it. Nothing here changes
+	// the guest either way.
+	if c, ok := common.ConfinementOf(ctx); ok {
+		if !c.Holds(labelled[0].Properties) {
+			return Ensured{}, c.Refuse(strconv.Quote(name) + " is a guest its vm grants do not match")
+		}
+		if err := c.Admit("a guest", req.Properties); err != nil {
+			return Ensured{}, err
+		}
+	}
+	return s.compare(ctx, labelled[0], req)
 }
 
 // compare holds the guest that is there against the request, field by field,
@@ -133,6 +148,20 @@ func (s *Service) compare(ctx context.Context, vm VM, req CreateRequest) (Ensure
 	differ("ssh_keys", strings.Join(spec.SSHKeys, "\n"), strings.Join(have.SSHKeys, "\n"))
 	if d, ok := comparePassword(req.ConsolePassword, have.PasswordHash); !ok {
 		differences = append(differences, d)
+	}
+	// Only the properties the request names: a label the operator added
+	// since is the guest's own, not a difference.
+	names := make([]string, 0, len(req.Properties))
+	for k := range req.Properties {
+		names = append(names, k)
+	}
+	slices.Sort(names)
+	for _, k := range names {
+		if have, ok := vm.Properties[k]; !ok {
+			differences = append(differences, Difference{Field: "properties." + k, Want: req.Properties[k], Have: "(not set)"})
+		} else {
+			differ("properties."+k, req.Properties[k], have)
+		}
 	}
 
 	if len(differences) > 0 {

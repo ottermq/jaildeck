@@ -114,7 +114,7 @@ func restrict(t *testing.T, ctx context.Context, method, target string) (int, st
 	}
 	h := NewAuthHandler(nil)
 	reached := false
-	handler := h.Restrict(properties)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	handler := h.Restrict(Lookups{Jail: properties, VM: guestLabels, Network: networkLabels})(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		reached = true
 		w.WriteHeader(http.StatusNoContent)
 	}))
@@ -174,4 +174,30 @@ func TestMeAnswersARestrictedTokensGrants(t *testing.T) {
 	if !strings.Contains(rec.Body.String(), `"allow":["read"]`) || !strings.Contains(rec.Body.String(), `"scopes":[]`) {
 		t.Errorf("me = %s", rec.Body)
 	}
+}
+
+// guestLabels has tenant-1 labelled for the vm grant, plain unlabelled and
+// broken unreadable.
+func guestLabels(_ context.Context, name string) (map[string]string, error) {
+	switch name {
+	case "tenant-1":
+		return map[string]string{"example:role": "tenant-vm", "example:instance": "1"}, nil
+	case "plain":
+		return map[string]string{}, nil
+	case "broken":
+		return nil, errors.New("zfs: cannot open pool")
+	}
+	return nil, common.NewAppError(http.StatusNotFound, "there is no guest named "+name)
+}
+
+// networkLabels has acme labelled for the network grant and other a network
+// another platform labelled. The default network is not a tenant network.
+func networkLabels(_ context.Context, name string) (map[string]string, error) {
+	switch name {
+	case "acme":
+		return map[string]string{"example:role": "tenant"}, nil
+	case "other":
+		return map[string]string{"other:role": "tenant"}, nil
+	}
+	return nil, common.NewAppError(http.StatusNotFound, "there is no network named "+name)
 }

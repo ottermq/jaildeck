@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net/netip"
 	"path/filepath"
 	"regexp"
@@ -35,7 +36,10 @@ const recordVersion = 1
 type Recorded struct {
 	Name   string `json:"name"`
 	Tenant string `json:"tenant,omitempty"`
-	Bridge string `json:"bridge"`
+	// Properties are the network's labels (JD-064), put back into the
+	// bridge's description with its name.
+	Properties map[string]string `json:"properties,omitempty"`
+	Bridge     string            `json:"bridge"`
 	// Gateway is the host's address on the bridge with its prefix, as
 	// `ifconfig <bridge> inet` takes it: 10.92.3.1/24.
 	Gateway string `json:"gateway"`
@@ -93,14 +97,26 @@ func (r Recorded) check() error {
 	if r.Tenant != "" && !tenantLabel.MatchString(r.Tenant) {
 		return fmt.Errorf("%s: %q is not a tenant label", r.Bridge, r.Tenant)
 	}
+	if err := checkNetworkProperties(r.Properties); err != nil {
+		return fmt.Errorf("%s: %w", r.Bridge, err)
+	}
 	if p, err := netip.ParsePrefix(r.Gateway); err != nil || !p.Addr().Is4() {
 		return fmt.Errorf("%s: %q is not an IPv4 address with its prefix", r.Bridge, r.Gateway)
 	}
 	return nil
 }
 
+func (r Recorded) equal(o Recorded) bool {
+	return r.Name == o.Name && r.Tenant == o.Tenant && r.Bridge == o.Bridge && r.Gateway == o.Gateway &&
+		maps.Equal(r.Properties, o.Properties)
+}
+
 func (r Recorded) network() Network {
-	n := Network{Name: r.Name, Tenant: r.Tenant, Bridge: r.Bridge, Members: make([]string, 0)}
+	n := Network{Name: r.Name, Tenant: r.Tenant, Properties: maps.Clone(r.Properties), Bridge: r.Bridge,
+		Members: make([]string, 0)}
+	if n.Properties == nil {
+		n.Properties = map[string]string{}
+	}
 	if p, err := netip.ParsePrefix(r.Gateway); err == nil {
 		n.Subnet, n.Gateway = p.Masked().String(), p.Addr().String()
 	}
@@ -115,7 +131,11 @@ func recordOf(n Network) (Recorded, bool) {
 	if err1 != nil || err2 != nil {
 		return Recorded{}, false
 	}
-	return Recorded{Name: n.Name, Tenant: n.Tenant, Bridge: n.Bridge,
+	var properties map[string]string
+	if len(n.Properties) > 0 {
+		properties = maps.Clone(n.Properties)
+	}
+	return Recorded{Name: n.Name, Tenant: n.Tenant, Properties: properties, Bridge: n.Bridge,
 		Gateway: netip.PrefixFrom(gateway, subnet.Bits()).String()}, true
 }
 
@@ -155,7 +175,7 @@ func (s *Service) syncRecord(ctx context.Context, live []Network) ([]Recorded, e
 	slices.SortFunc(sorted, func(a, b Recorded) int { return strings.Compare(a.Bridge, b.Bridge) })
 	// Nothing to write: the record says what the host has, or there is no
 	// record and no network to put in one.
-	if slices.Equal(next, sorted) && (found || len(next) == 0) {
+	if slices.EqualFunc(next, sorted, Recorded.equal) && (found || len(next) == 0) {
 		return rec, nil
 	}
 	if err := s.writeRecord(ctx, next); err != nil {
@@ -237,7 +257,7 @@ func (s *Service) Restore(ctx context.Context) (Restored, error) {
 	for _, r := range rec {
 		i := slices.IndexFunc(bridges, func(b TenantBridge) bool { return b.Name == r.Bridge })
 		if i >= 0 {
-			if have := bridges[i].Description; have != description(r.Name, r.Tenant) {
+			if have := bridges[i].Description; have != description(r.Name, r.Tenant, r.Properties) {
 				done.Problems = append(done.Problems, fmt.Sprintf(
 					"%s is there but its description is %q, not the network %s's; it was left as it is",
 					r.Bridge, have, r.Name))
@@ -246,7 +266,7 @@ func (s *Service) Restore(ctx context.Context) (Restored, error) {
 			done.Present = append(done.Present, r)
 			continue
 		}
-		command, err := s.system.CreateTenantBridge(ctx, r.Bridge, description(r.Name, r.Tenant))
+		command, err := s.system.CreateTenantBridge(ctx, r.Bridge, description(r.Name, r.Tenant, r.Properties))
 		s.log(ctx, OperationCreateNetworkBridge, r.Bridge, command, err)
 		if err == nil {
 			command, err = s.system.SetBridgeAddress(ctx, r.Bridge, r.Gateway)

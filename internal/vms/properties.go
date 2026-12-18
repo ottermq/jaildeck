@@ -89,3 +89,19 @@ func (s *Service) UpdateProperties(ctx context.Context, name string, properties 
 	// A write is not abandoned because the client hung up (JD-014).
 	return s.properties.SetUserProperties(context.WithoutCancel(ctx), dataset, properties)
 }
+
+// Labels reads one guest's labels, without what `vm info` adds: what a
+// limited token's vm grant matches against (JD-064). Labels that could not be
+// read are none, so no grant matches them.
+func (s *Service) Labels(ctx context.Context, name string) (map[string]string, error) {
+	if s.system == nil {
+		return nil, s.unavailable()
+	}
+	row, err := s.guest(ctx, name)
+	if err != nil {
+		return nil, err
+	}
+	labelled := []VM{*row}
+	s.labelled(ctx, labelled)
+	return labelled[0].Properties, nil
+}

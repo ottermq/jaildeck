@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/netip"
 	"regexp"
@@ -25,6 +26,10 @@ type Network struct {
 	// Tenant is the client's own label for whose network it is, if it gave
 	// one.
 	Tenant string `json:"tenant,omitempty"`
+	// Properties are the network's labels (JD-064): user properties, named
+	// as ZFS names them, kept in the bridge's description beside its name.
+	// What a limited token's network grant matches against.
+	Properties map[string]string `json:"properties"`
 	// Bridge is the host's interface, jdn<i>: what a VNET jail's epair joins.
 	Bridge  string `json:"bridge"`
 	Subnet  string `json:"subnet"`
@@ -52,6 +57,9 @@ type NetworkList struct {
 type CreateNetworkRequest struct {
 	Name   string `json:"name"`
 	Tenant string `json:"tenant,omitempty"`
+	// Properties label the network (JD-064). They are set when it is made
+	// and not changed after.
+	Properties map[string]string `json:"properties,omitempty"`
 }
 
 // NetworkRemoval is what DELETE /api/networks/{name} answers.
@@ -83,24 +91,82 @@ var networkName = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,30}[a-z0-9])?$`)
 // tenantLabel is the client's label, kept in the bridge's description.
 var tenantLabel = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
 
-func description(name, tenant string) string {
+// A network's properties are kept in its bridge's description, as
+// ;<property>=<value> after its name and tenant (JD-064). A property's name
+// is a ZFS user property's, so it has a colon, which "tenant" does not: the
+// two cannot be read as each other. Neither may hold a ';', which separates
+// them, nor an '=' in the name, nor anything ifconfig's output would not
+// give back as it was written.
+var (
+	networkPropertyName  = regexp.MustCompile(`^[a-z0-9][a-z0-9_.+-]*:[a-z0-9_.:+-]*$`)
+	networkPropertyValue = regexp.MustCompile(`^[A-Za-z0-9_.:@+/-]{1,128}$`)
+)
+
+const (
+	// maxNetworkProperties keeps a description well inside the kernel's
+	// limit on one, net.ifdescr_maxlen, 1024 by default.
+	maxNetworkProperties = 8
+	maxNetworkProperty   = 128
+	maxDescription       = 1024
+)
+
+// checkNetworkProperties refuses labels the description could not keep.
+func checkNetworkProperties(properties map[string]string) error {
+	bad := func(format string, args ...any) error {
+		return common.NewAppError(http.StatusBadRequest, fmt.Sprintf(format, args...))
+	}
+	if len(properties) > maxNetworkProperties {
+		return bad("a network has at most %d properties, and this one would have %d", maxNetworkProperties, len(properties))
+	}
+	for name, value := range properties {
+		if len(name) > maxNetworkProperty || !networkPropertyName.MatchString(name) {
+			return bad("%s is not a network property: a user property's name, lowercase letters, digits and "+
+				"_.+- with a colon, as otter:account, at most %d", strconv.Quote(name), maxNetworkProperty)
+		}
+		if !networkPropertyValue.MatchString(value) {
+			return bad("the value of %s is %s; give letters, digits and _.:@+/-, at most 128",
+				name, strconv.Quote(value))
+		}
+	}
+	return nil
+}
+
+func description(name, tenant string, properties map[string]string) string {
 	d := descriptionPrefix + name
 	if tenant != "" {
 		d += ";tenant=" + tenant
 	}
+	keys := make([]string, 0, len(properties))
+	for k := range properties {
+		keys = append(keys, k)
+	}
+	slices.Sort(keys)
+	for _, k := range keys {
+		d += ";" + k + "=" + properties[k]
+	}
 	return d
 }
 
-// parseDescription reads a bridge's description back: the network's name and
-// tenant, and whether it is a tenant network's at all.
-func parseDescription(d string) (name, tenant string, ok bool) {
+// parseDescription reads a bridge's description back: the network's name,
+// tenant and properties, and whether it is a tenant network's at all. A field
+// it does not know is passed over, as one a later Jail Deck wrote.
+func parseDescription(d string) (name, tenant string, properties map[string]string, ok bool) {
 	rest, found := strings.CutPrefix(d, descriptionPrefix)
 	if !found {
-		return "", "", false
+		return "", "", nil, false
 	}
-	name, tail, _ := strings.Cut(rest, ";")
-	tenant, _ = strings.CutPrefix(tail, "tenant=")
-	return name, tenant, networkName.MatchString(name)
+	fields := strings.Split(rest, ";")
+	name, properties = fields[0], map[string]string{}
+	for _, f := range fields[1:] {
+		k, v, _ := strings.Cut(f, "=")
+		switch {
+		case k == "tenant":
+			tenant = v
+		case networkPropertyName.MatchString(k) && networkPropertyValue.MatchString(v):
+			properties[k] = v
+		}
+	}
+	return name, tenant, properties, networkName.MatchString(name)
 }
 
 // networkRange is the configured range, checked: IPv4, room for at least one
@@ -194,13 +260,13 @@ func (s *Service) tenantNetworks(ctx context.Context) ([]Network, error) {
 	}
 	list := make([]Network, 0, len(bridges))
 	for _, b := range bridges {
-		name, tenant, ok := parseDescription(b.Description)
+		name, tenant, properties, ok := parseDescription(b.Description)
 		if !ok {
 			// A jdn bridge someone else made, or one a failed create left
 			// half described: not a network to report or to write rules for.
 			continue
 		}
-		n := Network{Name: name, Tenant: tenant, Bridge: b.Name, Members: b.Members}
+		n := Network{Name: name, Tenant: tenant, Properties: properties, Bridge: b.Name, Members: b.Members}
 		if b.Address.IsValid() {
 			n.Subnet, n.Gateway = b.Address.Masked().String(), b.Address.Addr().String()
 		}
@@ -233,6 +299,20 @@ func (s *Service) CreateNetwork(ctx context.Context, req CreateNetworkRequest) (
 	}
 	if req.Tenant != "" && !tenantLabel.MatchString(req.Tenant) {
 		return bad("tenant is %s; give letters, digits, '.', '_' and '-', at most 64", strconv.Quote(req.Tenant))
+	}
+	if err := checkNetworkProperties(req.Properties); err != nil {
+		return Network{}, err
+	}
+	if len(description(req.Name, req.Tenant, req.Properties)) > maxDescription {
+		return bad("the network's name, tenant and properties come to more than the %d bytes a bridge's "+
+			"description holds", maxDescription)
+	}
+	// A limited token's network grant: what it makes carries the grant's
+	// label (JD-064).
+	if c, ok := common.ConfinementOf(ctx); ok {
+		if err := c.Admit("a network", req.Properties); err != nil {
+			return Network{}, err
+		}
 	}
 	r, err := s.networkRange()
 	if err != nil {
@@ -287,7 +367,11 @@ func (s *Service) CreateNetwork(ctx context.Context, req CreateNetworkRequest) (
 	}
 	bridge := bridgePrefix + strconv.Itoa(index)
 	gateway := netip.PrefixFrom(subnet.Addr().Next(), 24)
-	network := Network{Name: req.Name, Tenant: req.Tenant, Bridge: bridge, Subnet: subnet.String(),
+	properties := maps.Clone(req.Properties)
+	if properties == nil {
+		properties = map[string]string{}
+	}
+	network := Network{Name: req.Name, Tenant: req.Tenant, Properties: properties, Bridge: bridge, Subnet: subnet.String(),
 		Gateway: gateway.Addr().String(), Members: make([]string, 0)}
 
 	made := []func(){}
@@ -297,7 +381,7 @@ func (s *Service) CreateNetwork(ctx context.Context, req CreateNetworkRequest) (
 		}
 		return operationError(step+" for the network "+strconv.Quote(req.Name), cause)
 	}
-	command, err := s.system.CreateTenantBridge(ctx, bridge, description(req.Name, req.Tenant))
+	command, err := s.system.CreateTenantBridge(ctx, bridge, description(req.Name, req.Tenant, properties))
 	s.log(ctx, OperationCreateNetworkBridge, bridge, command, err)
 	// Not atomic, measured: the bridge can be there with the command failed.
 	made = append(made, func() {

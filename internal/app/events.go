@@ -4,8 +4,10 @@ import (
 	"context"
 
 	"github.com/ottermq/jaildeck/internal/audit"
+	"github.com/ottermq/jaildeck/internal/auth"
 	"github.com/ottermq/jaildeck/internal/events"
 	"github.com/ottermq/jaildeck/internal/jails"
+	"github.com/ottermq/jaildeck/internal/networks"
 	"github.com/ottermq/jaildeck/internal/vms"
 )
 
@@ -70,4 +72,32 @@ func (p jailProperties) Get(ctx context.Context, name string) (map[string]string
 		return nil, err
 	}
 	return jail.Properties, nil
+}
+
+// grantLookups are where a restricted token's grants read what they match
+// against (JD-055, JD-064).
+type grantLookups struct {
+	jails    *jails.JailService
+	vms      *vms.Service
+	networks *networks.Service
+}
+
+func (g grantLookups) auth() auth.Lookups {
+	return auth.Lookups{Jail: jailProperties{jails: g.jails}.Get, VM: g.vm, Network: g.network}
+}
+
+// vm reads a guest's labels. A guest whose labels could not be read has
+// none, so no grant matches it and the request is refused.
+func (g grantLookups) vm(ctx context.Context, name string) (map[string]string, error) {
+	return g.vms.Labels(ctx, name)
+}
+
+// network reads a tenant network's labels: a 404 for anything that is not
+// one, the default network included.
+func (g grantLookups) network(ctx context.Context, name string) (map[string]string, error) {
+	n, err := g.networks.Network(ctx, name)
+	if err != nil {
+		return nil, err
+	}
+	return n.Properties, nil
 }

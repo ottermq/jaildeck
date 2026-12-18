@@ -254,6 +254,13 @@ then do only what its grants name, and anything else is refused with `403`:
   The pattern is a name, or a prefix ending in `*`; `*` alone is refused. A backup job can then
   take and prune its own snapshots and can't touch anyone else's. Rollback and a dataset's own
   snapshots stay out of reach.
+- `vm:<property>=<value>` is `PUT /api/vms/{name}` for a guest whose spec carries that label in
+  `properties`, and start, stop, restart and `DELETE` on a guest that carries it (JD-064). Its NIC
+  can only go on a network a `network:` grant reaches. Relabelling, snapshots and `POST /api/vms`
+  stay out of reach.
+- `network:<property>=<value>` is `POST /api/networks` for a network whose request carries that
+  label in `properties`, and `DELETE /api/networks/{name}` on one that carries it. The default
+  network is in no grant.
 
 ```sh
 jaildeck token add backup --allow read --allow 'snapshot:backup-*@example:role=cluster'
@@ -265,7 +272,13 @@ A platform's worker that reads and runs commands in its own jails gets:
 jaildeck token add worker --allow read --allow exec:example:role=cluster
 ```
 
-A leaked copy of that token can't stop a jail, destroy anything, change a property to widen
+A platform that makes guests for its customers, each on its customer's own network, gets:
+
+```sh
+jaildeck token add worker --allow read --allow vm:example:role=tenant-vm --allow network:example:role=tenant
+```
+
+A leaked copy of the exec token can't stop a jail, destroy anything, change a property to widen
 its own reach, open a console, or run a command in a jail labelled otherwise. A limited token
 takes no `--scope`. `jaildeck token list` shows what each is limited to, and so does
 `GET /api/auth/me`, as `allow`. **Rolling back to a Jail Deck older than this feature gives a

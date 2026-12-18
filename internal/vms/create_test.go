@@ -53,7 +53,7 @@ func (m *maker) set(name, state string) {
 			return
 		}
 	}
-	m.listing.VMs = append(m.listing.VMs, VM{Name: name, State: state})
+	m.listing.VMs = append(m.listing.VMs, VM{Name: name, State: state, Datastore: "default"})
 }
 
 func (m *maker) VMList(context.Context) (Listing, error)            { return m.listing, nil }

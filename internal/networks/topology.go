@@ -132,7 +132,7 @@ func (s *Service) Topology(ctx context.Context) (Topology, error) {
 				b.Kind = KindDefault
 			}
 		}
-		if name, tenant, ok := parseDescription(i.Description); ok && strings.HasPrefix(i.Name, bridgePrefix) {
+		if name, tenant, _, ok := parseDescription(i.Description); ok && strings.HasPrefix(i.Name, bridgePrefix) {
 			b.Kind, b.Network, b.Tenant = KindTenant, name, tenant
 		}
 		b.NAT = natState(natKnown, natRules, i.Addresses)

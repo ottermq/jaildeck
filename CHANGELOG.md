@@ -20,6 +20,10 @@ v0.7.0, refer to the archived
 [Codeberg tracker](https://codeberg.org/Otter-Labs/jaildeck/issues), and those
 versions' release notes stay there. GitHub numbering started again at #1.
 
+## Unreleased
+
+- **Host Setup's remedy for racct works**. The remedy for `kern.racct.enable=0` was `sysrc -f /boot/loader.conf kern.racct.enable=1`, which `sysrc` refuses: a name with dots "contains characters not allowed in shell". It is now `echo 'kern.racct.enable="1"' >> /boot/loader.conf`. The loader reads the file in order, so the appended line wins over an earlier `"0"`. As before, it takes effect at the next reboot.
+
 ## v0.41.1 — 2026-11-23
 
 [Release notes](https://github.com/ottermq/jaildeck/releases/tag/v0.41.1)

@@ -23,6 +23,7 @@ versions' release notes stay there. GitHub numbering started again at #1.
 ## Unreleased
 
 - **A moved dataset's own children come with it** (#294). Retain, restore and re-clone unmount a dataset before renaming it, and `zfs unmount` takes everything mounted beneath it down too; only the dataset itself was mounted again, so a `data` with a `data/wal` arrived with `wal` unmounted, and a jail started on it saw an empty directory. Every dataset beneath is now put back as it stood, parents first: mounted if it was, unmounted if it was not, even when a mountpoint change mounted it. One whose mountpoint, set on itself or on one above it, does not lie under where it went is left unmounted and said to be, since mounting it would put it back where it left; a re-clone mounts it again once its child is back home. A failed rename puts them all back where they were.
+- **Host Setup's remedy for racct works**. The remedy for `kern.racct.enable=0` was `sysrc -f /boot/loader.conf kern.racct.enable=1`, which `sysrc` refuses: a name with dots "contains characters not allowed in shell". It is now `echo 'kern.racct.enable="1"' >> /boot/loader.conf`. The loader reads the file in order, so the appended line wins over an earlier `"0"`. As before, it takes effect at the next reboot.
 
 ### API
 

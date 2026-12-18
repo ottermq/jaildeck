@@ -71,7 +71,7 @@ func TestAGuestIsLabelledRightAfterItIsMade(t *testing.T) {
 	if !slices.Equal(m.calls[:2], []string{"create", "private"}) || slices.Index(m.calls, "network") < 0 {
 		t.Errorf("calls = %v", m.calls)
 	}
-	if created.Name != "tenant-7" {
+	if created.Name != "tenant-7" || !maps.Equal(created.Properties, tenantLabels) {
 		t.Errorf("created = %+v", created)
 	}
 }

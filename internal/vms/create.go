@@ -232,7 +232,10 @@ func (s *Service) Create(ctx context.Context, req CreateRequest) (Created, error
 	if err != nil {
 		return Created{}, err
 	}
-	created := Created{VM: *vm, Image: req.Image}
+	// With its labels, as every other read of a guest has them.
+	labelled := []VM{*vm}
+	s.labelled(ctx, labelled)
+	created := Created{VM: labelled[0], Image: req.Image}
 	if network != "" {
 		created.Network, created.Address = network, spec.Address
 	}

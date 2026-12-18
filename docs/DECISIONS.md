@@ -3040,6 +3040,13 @@ jaildeck token add worker --allow read --allow vm:example:role=tenant-vm --allow
 
 The grant check runs before the handler and reads only the path (JD-055). For the two creates, what it allows depends on the body. A check that read the body too would be a second reading of the request, which is how a check and a handler come to disagree. So the check leaves a **confinement** in the request's context: the grant's labels, and for a guest, which switches it may use. The service holds the body against that confinement once it has read it, before anything runs. The confinement can only refuse; a request without one is confined by nothing. Start, stop, restart and destroy are checked the way exec is: the guest's labels are read by name, an unreadable label set matches nothing, and a guest that isn't there is the same `404` anyone gets.
 
+**Checked on isengard**, 15.1-RELEASE-p7, on 2026-12-18. A branch build ran on its own port beside the live service, with its own state, audit log and network record. With `read`, `vm:example:role=tenant-vm` and `network:example:role=tenant`, a limited token did the following:
+- It made a labelled network. `ifconfig` gave its description back exactly as written, including `:`, `@`, `/` and `+`.
+- It made a labelled guest on that network with `PUT`, and a second `PUT` changed nothing. It then started the guest, stopped it and destroyed it.
+- A destroy of the network was refused while the guest was on it. The network was destroyed once the guest was gone.
+
+These were refused with `403`: a network without the label, `POST /api/vms`, a `PUT` that dropped the label, a guest on another platform's network or on the default network, a guest without the label, and the stop, relabel and destroy of an unlabelled guest. So were exec in a jail and destroying a network labelled otherwise. The anchor's rules for the host's other networks were the same afterwards.
+
 ### What it doesn't do
 
 - **A leaked token can destroy its own guests and networks.** That comes with a worker that manages them. It can't reach a jail, a guest or a network labelled otherwise, an image, PF, or the default network.
